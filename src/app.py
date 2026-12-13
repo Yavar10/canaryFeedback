@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import boto3
 
-VERSION = "v1"
+VERSION = "v2"
 _table = None
 
 
@@ -58,7 +58,8 @@ def handler(event, context):
     if route == "/feedback":
         if method == "GET":
             items = table().scan(Limit=50)["Items"]
-            return reply(200, {"items": items})
+            avg = sum(int(i["rating"]) for i in items) / len(items) if items else 0
+            return reply(200, {"items": items, "averageRating": avg})
         if method == "POST":
             data = parse(event)
             if data is None:

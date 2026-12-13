@@ -1,0 +1,10 @@
+{
+  "Parameters": {
+    "Stage": "prod",
+    "DeployType": "Canary10Percent5Minutes"
+  },
+  "Tags": {
+    "Project": "UC06",
+    "Environment": "prod"
+  }
+}

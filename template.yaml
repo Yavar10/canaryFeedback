@@ -1,0 +1,161 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Student feedback API with canary releases
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+  DeployType:
+    Type: String
+    Default: AllAtOnce
+    AllowedValues: [AllAtOnce, Canary10Percent5Minutes]
+  AlarmEmail:
+    Type: String
+  DynamoDbPrefixListId:
+    Type: String
+  AdminTokenHash:
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /feedback/admin-token-hash
+
+Resources:
+  Network:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: network.yaml
+      Parameters:
+        DynamoDbPrefixListId: !Ref DynamoDbPrefixListId
+
+  FeedbackTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      ProvisionedThroughput: {ReadCapacityUnits: 2, WriteCapacityUnits: 2}
+      AttributeDefinitions:
+        - {AttributeName: feedbackId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: feedbackId, KeyType: HASH}
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - {Key: Project, Value: UC06}
+        - {Key: Stage, Value: !Ref Stage}
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}
+      RetentionInDays: 7
+
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Ref AWS::StackName
+      StageName: !Ref Stage
+      MethodSettings:
+        - ResourcePath: /*
+          HttpMethod: '*'
+          ThrottlingRateLimit: 10
+          ThrottlingBurstLimit: 20
+      Tags:
+        Project: UC06
+
+  FeedbackFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.handler
+      Runtime: python3.13
+      MemorySize: 128
+      Timeout: 10
+      VpcConfig:
+        SubnetIds:
+          - !GetAtt Network.Outputs.SubnetA
+          - !GetAtt Network.Outputs.SubnetB
+        SecurityGroupIds:
+          - !GetAtt Network.Outputs.LambdaSg
+      LoggingConfig:
+        LogGroup: !Ref LogGroup
+      AutoPublishAlias: live
+      DeploymentPreference:
+        Type: !Ref DeployType
+        Alarms:
+          - !Ref ErrorAlarm
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref FeedbackTable
+          ADMIN_TOKEN_HASH: !Ref AdminTokenHash
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Scan]
+              Resource: !GetAtt FeedbackTable.Arn
+      Events:
+        HealthSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Input: '{"source": "health-check"}'
+        Collection:
+          Type: Api
+          Properties: {RestApiId: !Ref Api, Path: /feedback, Method: any}
+        Item:
+          Type: Api
+          Properties: {RestApiId: !Ref Api, Path: '/feedback/{id}', Method: any}
+        Health:
+          Type: Api
+          Properties: {RestApiId: !Ref Api, Path: /health, Method: get}
+      Tags:
+        Project: UC06
+
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - {Protocol: email, Endpoint: !Ref AlarmEmail}
+
+  ErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - {Name: FunctionName, Value: !Ref FeedbackFunction}
+        - {Name: Resource, Value: !Sub '${FeedbackFunction}:live'}
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  ApiErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - {Name: ApiName, Value: !Ref AWS::StackName}
+        - {Name: Stage, Value: !Ref Stage}
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Ref AWS::StackName
+      DashboardBody: !Sub |
+        {"widgets":[{"type":"metric","width":24,"height":6,"properties":{
+          "title":"Lambda","region":"${AWS::Region}","stat":"Sum","period":60,
+          "metrics":[["AWS/Lambda","Invocations","FunctionName","${FeedbackFunction}"],
+                     [".","Errors",".","."]]}}]}
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com/${Stage}

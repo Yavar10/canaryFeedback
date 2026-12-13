@@ -1,0 +1,10 @@
+{
+  "Parameters": {
+    "Stage": "dev",
+    "DeployType": "AllAtOnce"
+  },
+  "Tags": {
+    "Project": "UC06",
+    "Environment": "dev"
+  }
+}

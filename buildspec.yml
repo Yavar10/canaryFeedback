@@ -1,0 +1,23 @@
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      python: 3.13
+    commands:
+      - pip install -r requirements-dev.txt pytest cfn-lint bandit pip-audit checkov
+  pre_build:
+    commands:
+      - python -m pytest -q
+      - cfn-lint template.yaml network.yaml pipeline.yaml
+      - bandit -r src
+      - pip-audit -r requirements-dev.txt
+      - checkov -f template.yaml -f network.yaml -f pipeline.yaml --soft-fail
+  build:
+    commands:
+      - sam build
+      - sam package --s3-bucket "$ARTIFACT_BUCKET" --template-file .aws-sam/build/template.yaml --output-template-file packaged.yaml
+artifacts:
+  files:
+    - packaged.yaml
+    - config-dev.json
+    - config-prod.json

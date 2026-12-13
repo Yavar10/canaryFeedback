@@ -93,7 +93,7 @@ Resources:
                 Resource: !Sub 'arn:aws:iam::${AWS::AccountId}:role/feedback-*'
                 Condition:
                   StringEquals:
-                    iam:PassedToService: [lambda.amazonaws.com, codedeploy.amazonaws.com]
+                    iam:PassedToService: [lambda.amazonaws.com, codedeploy.amazonaws.com, cloudformation.amazonaws.com]
               - Effect: Allow
                 Action: [apigateway:GET, apigateway:POST, apigateway:PUT, apigateway:PATCH, apigateway:DELETE]
                 Resource: [!Sub 'arn:aws:apigateway:${AWS::Region}::/restapis*', !Sub 'arn:aws:apigateway:${AWS::Region}::/tags/*']
